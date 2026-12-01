@@ -28,6 +28,14 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 MARKETPLACE_URL = "https://github.com/h2061051-blip/world-native-fabric"
 
+# Base URL handed to every fabric profile. By default it is the public gateway
+# binding of the running sandbox (WORKER_1 -> port 12000), which the platform
+# LLM backend can actually reach. Override with FABRIC_BASE_URL.
+FABRIC_BASE_URL = os.environ.get(
+    "FABRIC_BASE_URL",
+    "https://work-1-ralbxsvswogevyau.prod-runtime.all-hands.dev/v1",
+)
+
 LLM_STANDARD_KEYS = [
     "model", "base_url", "api_key", "auth_type", "provider_connection_id",
     "api_mode", "num_retries", "retry_multiplier", "retry_min_wait",
@@ -65,7 +73,7 @@ def load_profiles():
     for name, cfg in data["profiles"].items():
         clean = {k: cfg[k] for k in LLM_STANDARD_KEYS if k in cfg}
         clean.setdefault("api_key", "world-native-fabric")
-        clean.setdefault("base_url", "http://127.0.0.1:8899/v1")
+        clean.setdefault("base_url", FABRIC_BASE_URL)
         profiles[name] = clean
     return profiles
 
@@ -100,7 +108,7 @@ def apply(org, dry_run):
         llm = {k: cfg.get(k) for k in LLM_STANDARD_KEYS if k in cfg}
         llm.update({
             "model": "openai/" + name,
-            "base_url": "http://127.0.0.1:8899/v1",
+            "base_url": FABRIC_BASE_URL,
             "api_key": "world-native-fabric",
             "auth_type": "api_key",
             "api_mode": "chat",
