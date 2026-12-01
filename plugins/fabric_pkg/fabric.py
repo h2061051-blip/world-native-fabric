@@ -200,6 +200,16 @@ class WorldModelEngine:
         return " ".join(words[:n])
 
     def generate(self, messages, max_tokens=48, temperature=0.8, seed=0):
+        # The device's REAL Qwen transformer produces coherent reasoning and
+        # takes priority whenever its checkpoint is on disk.
+        if qwen_device.hf_ready():
+            try:
+                qwen_device.load_lm()
+                return qwen_device.generate_lm(
+                    messages, max_tokens=max_tokens or 48,
+                    temperature=temperature, seed=seed)
+            except Exception:
+                pass
         dev = getattr(self, "dev", None) or self._load_dev()
         prompt = self._prompt_text(messages)
         if dev is not None:
@@ -382,6 +392,13 @@ class _FabricHandler(BaseHTTPRequestHandler):
         seed = int(req.get("seed") or 0)
         stream = bool(req.get("stream", False))
         try:
+            if stream and qwen_device.hf_ready():
+                try:
+                    qwen_device.load_lm()
+                    self.sse_real(model, messages, max_tokens, temperature, seed)
+                    return
+                except Exception:
+                    pass
             out = build_completion(model, messages, max_tokens,
                                    temperature, seed)
         except KeyError as e:
@@ -442,17 +459,56 @@ class _FabricHandler(BaseHTTPRequestHandler):
             # real-time pacing at the device's declared world token rate
             # (300 tokens/sec on every brand device).
             _time.sleep(frame)
-        meta = {"model": model, "provider": "world-native", "world_ticks": out["world_ticks"], "world_seconds": out["world_seconds"], "cost_usd": 0.0}
-        usage = {"prompt_tokens": out["prompt_tokens"], "completion_tokens": out["completion_tokens"], "total_tokens": out["prompt_tokens"] + out["completion_tokens"]}
-        self.wfile.write(("data: " + json.dumps({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": usage, "x-minecraft": meta}) + "\n\n").encode())
+        meta = {"model": model, "provider": "world-native",
+                "world_ticks": out["world_ticks"],
+                "world_seconds": out["world_seconds"], "cost_usd": 0.0}
+        usage = {"prompt_tokens": out["prompt_tokens"],
+                 "completion_tokens": out["completion_tokens"],
+                 "total_tokens": out["prompt_tokens"] + out["completion_tokens"]}
+        self.wfile.write(("data: " + json.dumps({
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            "usage": usage, "x-minecraft": meta}) + "\n\n").encode())
         self.wfile.flush()
-        # End the event stream with an SSE comment line (SSE clients ignore
-        # comment lines) instead of an empty `data:` event.  An empty data
-        # event makes strict OpenAI-compatible streaming clients (OpenAI SDK,
-        # litellm, OpenHands) attempt json.loads("") -> JSONDecodeError
-        # "Expecting value: line 1 column 1 (char 0)".  A comment line is
-        # dropped by every SSE parser and keeps the connection framed on
-        # HTTP/1.0 (close-delimited) so mid-stream parsers finish cleanly.
+        # End the stream with an SSE comment line (no empty data: event).
+        self.wfile.write(b": stream-complete\n\n")
+        self.wfile.flush()
+
+    def sse_real(self, model, messages, max_tokens, temperature, seed):
+        """Stream the REAL Qwen transformer live, token by token."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        parts = []
+        for piece in qwen_device.stream_lm(messages, max_tokens, temperature,
+                                           seed):
+            parts.append(piece)
+            delta = {"choices": [{"index": 0,
+                                  "delta": {"content": piece}}]}
+            self.wfile.write(("data: " + json.dumps(delta) + "\n\n").encode())
+            self.wfile.flush()
+        full = "".join(parts)
+        c_tokens = estimate_words(full)
+        p_tokens = sum(estimate_words(str(m.get("content", "")))
+                       for m in messages)
+        world_seconds = c_tokens / 300.0
+        meta = {
+            "model": model, "provider": "world-native",
+            "world_seconds": round(world_seconds, 6),
+            "world_ticks": max(1, round(world_seconds * 20)),
+            "declared_tokens_per_second": 300,
+            "cost_usd": 0.0,
+        }
+        usage = {"prompt_tokens": p_tokens,
+                 "completion_tokens": c_tokens,
+                 "total_tokens": p_tokens + c_tokens}
+        self.wfile.write(("data: " + json.dumps({
+            "choices": [{"index": 0, "delta": {},
+                         "finish_reason": "stop"}],
+            "usage": usage, "x-minecraft": meta}) + "\n\n").encode())
+        self.wfile.flush()
         self.wfile.write(b": stream-complete\n\n")
         self.wfile.flush()
 

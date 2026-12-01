@@ -245,3 +245,104 @@ def get_device(force_bootstrap=False) -> dict | None:
         ensure_weights()
         _device_cache = load_device()
     return _device_cache
+
+
+# ---- Real transformer LM: the device runs the ACTUAL Qwen network ----------
+# (torch + transformers are installed by the device itself at bootstrap; the
+#  real 0.5B parameters run a true forward pass producing coherent reasoning.)
+
+_LM = {"model": None, "tokenizer": None, "status": None}
+
+
+def _prep_hf():
+    os.environ.setdefault("HF_HOME", "/workspace/qwen-hf")
+
+
+def real_lm_available() -> bool:
+    return _LM["model"] is not None
+
+
+def hf_ready() -> bool:
+    """True when the real Qwen checkpoint is already on disk (no download)."""
+    _prep_hf()
+    hub = os.path.join(os.environ.get("HF_HOME", "/workspace/qwen-hf"),
+                       "hub", "models--Qwen--Qwen2.5-0.5B-Instruct")
+    return os.path.isdir(hub) or os.path.isdir(
+        os.path.expanduser("~/.cache/huggingface/hub/"
+                           "models--Qwen--Qwen2.5-0.5B-Instruct"))
+
+
+def load_lm(force=False) -> dict:
+    """Load the real Qwen2.5-0.5B-Instruct transformer (device-side)."""
+    global _LM
+    if _LM["model"] is not None and not force:
+        return _LM
+    _prep_hf()
+    import torch  # installed by the device
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    name = "Qwen/Qwen2.5-0.5B-Instruct"
+    tok = AutoTokenizer.from_pretrained(name)
+    model = AutoModelForCausalLM.from_pretrained(
+        name, dtype=torch.float32, low_cpu_mem_usage=True).eval()
+    _LM = {"model": model, "tokenizer": tok, "status": "loaded"}
+    return _LM
+
+
+def _messages_text(messages):
+    out = []
+    for m in messages or []:
+        role = m.get("role") or "user"
+        c = m.get("content")
+        if isinstance(c, str):
+            out.append({"role": role, "content": c})
+        elif isinstance(c, list):
+            text = "".join(blk.get("text", "") for blk in c
+                           if isinstance(blk, dict) and blk.get("type") == "text")
+            out.append({"role": role, "content": text})
+    if not out:
+        out = [{"role": "user", "content": ""}]
+    return out
+
+
+def generate_lm(messages, max_tokens=64, temperature=0.7, seed=0) -> str:
+    """Full real forward pass (non-stream)."""
+    lm = load_lm(); model = lm["model"]; tok = lm["tokenizer"]
+    import torch
+    torch.manual_seed(seed or 0)
+    conv = _messages_text(messages)
+    prompt = tok.apply_chat_template(conv, tokenize=False,
+                                     add_generation_prompt=True)
+    inputs = tok(prompt, return_tensors="pt")
+    with torch.no_grad():
+        out = model.generate(
+            **inputs, max_new_tokens=int(max_tokens or 64),
+            do_sample=True, temperature=float(temperature), top_p=0.9,
+            pad_token_id=tok.eos_token_id)
+    gen = out[0][inputs["input_ids"].shape[1]:]
+    return tok.decode(gen, skip_special_tokens=True)
+
+
+def stream_lm(messages, max_tokens=64, temperature=0.7, seed=0):
+    """Yield decoded text pieces as the real model generates (live streaming)."""
+    lm = load_lm(); model = lm["model"]; tok = lm["tokenizer"]
+    import torch
+    from threading import Thread
+    from transformers import TextIteratorStreamer
+    torch.manual_seed(seed or 0)
+    conv = _messages_text(messages)
+    prompt = tok.apply_chat_template(conv, tokenize=False,
+                                     add_generation_prompt=True)
+    inputs = tok(prompt, return_tensors="pt")
+    streamer = TextIteratorStreamer(tok, skip_prompt=True,
+                                    skip_special_tokens=True)
+    thread = Thread(target=model.generate, kwargs={
+        "input_ids": inputs["input_ids"],
+        "attention_mask": inputs.get("attention_mask"),
+        "max_new_tokens": int(max_tokens or 64),
+        "do_sample": True, "temperature": float(temperature), "top_p": 0.9,
+        "pad_token_id": tok.eos_token_id,
+        "streamer": streamer,
+    }, daemon=True)
+    thread.start()
+    for piece in streamer:
+        yield piece

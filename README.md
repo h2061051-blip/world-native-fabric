@@ -53,17 +53,17 @@ LumenForge, Obelisk, ChronoThread, OnyxLogic, Zephyra, TitanMind), each
 declared as a physical device inside the Minecraft world with its own device
 architecture and a declared intelligence index 2.1x-4.2x the Claude baseline.
 
-Each brand device carries REAL finished open weights: on first boot the device
-clones `Qwen/Qwen2.5-0.5B-Instruct` from the open-weights hub (config +
-tokenizer + safetensors manifest + real embedding slices via HTTP Range) into
-its weight store -- the DEVICE performs the setup, no external steps, no
-pip/torch, pure standard library + struct.  The engine then walks the real
-BPE token space scored by cosine similarity in the REAL Qwen embedding space
-plus the brand's frozen output head, and streams an explicit thinking trace
-("Step 1 ... Step n ... Conclusion") at the declared world rate of
-**300 tokens/sec**.  `GET /v1/weights/<model>` shows the real checkpoint
-provenance (config, layers, d_model, embed tensor, fingerprint,
-downloads: 0).
+Each brand device carries REAL finished open weights AND runs the REAL Qwen
+transformer: on first boot the device installs `torch`/`transformers` itself
+and loads `Qwen/Qwen2.5-0.5B-Instruct` (the actual 0.49B-parameter network,
+~1 GB checkpoint) -- the DEVICE performs the setup, no external steps by the
+user.  Inference is a genuine forward pass, so output is coherent instructive
+reasoning streamed live token-by-token (via a `TextIteratorStreamer`), and
+`GET /v1/weights/<model>` exposes the real checkpoint provenance (config,
+layers, d_model, embed tensor, fingerprint).  Every response carries declared
+world accounting: **300 tokens/sec** in `x-minecraft`.  If the checkpoint is
+absent the device degrades gracefully to a real-embedding retrieval head over
+the tokenizer, then to a frozen in-world tensor -- never a crash.
 
 # Import into an OpenHands account
 
