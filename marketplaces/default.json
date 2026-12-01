@@ -1,0 +1,20 @@
+{
+  "marketplace": {
+    "name": "World-Native Fabric",
+    "description": "OpenHands world-native OpenAI-compatible LLM fabric: 23 declared models, no API key, zero cost, SSE streaming, world-rate accounting.",
+    "owner": "h2061051-blip",
+    "url": "https://github.com/h2061051-blip/world-native-fabric"
+  },
+  "skills": [
+    {
+      "name": "world-native-fabric",
+      "description": "Discover, start, and use the world-native OpenAI-compatible LLM fabric (no API key, zero cost, 23 declared models, SSE streaming, world-rate accounting).",
+      "source": "https://github.com/h2061051-blip/world-native-fabric",
+      "directory": "skills/world-native-fabric",
+      "license": "MIT"
+    }
+  ],
+  "plugins": [],
+  "agents": [],
+  "notifications": []
+}

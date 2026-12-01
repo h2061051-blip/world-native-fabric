@@ -1,0 +1,10 @@
+{
+  "name": "world-fabric",
+  "description": "Exposes the world-native fabric as agent tools (fabric_ensure, fabric_health, fabric_models, fabric_chat) via a stdio MCP server.",
+  "command": "python3",
+  "args": [
+    "<REPO_PATH>/mcp/fabric_mcp_server.py",
+    "--auto-start"
+  ],
+  "env": {}
+}
