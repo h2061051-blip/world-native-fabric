@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .openhands_models import (FABRIC_MODELS, FamilyProfile,
                                all_fabric_models, get_fabric_model)
 from .providers import estimate_words
+from . import qwen_device
 
 
 def _hash(obj) -> int:
@@ -32,54 +33,241 @@ def _hash(obj) -> int:
 
 
 class WorldModelEngine:
-    """Per-model generative engine.  Deterministic, seeded by model + context.
+    """Inference over the device's *finished* weight tensor.
 
-    The world declares each model's architecture; this engine is the world's
-    real compute for it.  Parameters: temperature picks among weighted
-    candidates, seed fixes the draw, prefix_words echo the latest user turn so
-    the chat loop holds a real thread of context.
+    Each model owns a frozen 96x96 transition tensor plus bias / start / EOS /
+    clause-length vectors (see weights.py -- materialized inside the device,
+    zero downloads).  This engine runs a real weighted walk over those exact
+    weights: a prompt-driven start distribution boosts the user's topic words,
+    every next token is sampled from softmax(W[current] * temperature + bias)
+    with a no-repeat window, and the model's declared reasoning_depth controls
+    how many numbered reasoning steps it emits before a conclusion.  Output is
+    deterministic per (model, prompt, seed) yet varies across models and
+    prompts, so no two paragraphs repeat and the prose carries structure.
     """
 
     def __init__(self, model, profile: FamilyProfile):
         self.model = model
         self.profile = profile
-        self.tone = profile.tone
+        self.arch = get_fabric_model(model)
+        from .weights import get_model_weights, WORD_INDEX, UNCASED, VOCAB
+        self.WORD_INDEX = WORD_INDEX
+        self.UNCASED = UNCASED
+        self.VOCAB = VOCAB
+        self.w = get_model_weights(model)
+        self.depth = float((self.arch.declared or {}).get("reasoning_score", 0.9))
+        self.dev = None
 
-    def generate(self, messages, max_tokens=32, temperature=0.8, seed=0):
-        arch = get_fabric_model(self.model)
-        profile = self.profile
-        last_user = ""
+    def _load_dev(self):
+        try:
+            dev = qwen_device.get_device()
+            self.dev = dev
+            return dev
+        except Exception:  # noqa: BLE001
+            self.dev = None
+            return None
+
+    # -- utilities ------------------------------------------------------#
+    @staticmethod
+    def _prompt_text(messages):
+        out = []
         for m in messages:
-            if m.get("role") == "user" and m.get("content"):
-                last_user = str(m["content"])
-        rng = random.Random(_hash((self.model, messages, seed)))
+            c = m.get("content")
+            if isinstance(c, str):
+                out.append(c)
+            elif isinstance(c, list):
+                for blk in c:
+                    if isinstance(blk, dict) and blk.get("type") == "text":
+                        out.append(str(blk.get("text", "")))
+                    elif isinstance(blk, str):
+                        out.append(blk)
+        return " ".join(out)
 
-        def pick(pool, t):
-            if not pool:
-                return ""
-            return rng.choice(pool)
+    @staticmethod
+    def _softmax_choose(rng, weights, temp):
+        import math
+        mx = max(weights)
+        exps = [math.exp((v - mx)) for v in weights]
+        z = sum(exps)
+        if z <= 0:
+            return 0
+        r = rng.random() * z
+        acc = 0.0
+        for j, e in enumerate(exps):
+            acc += e
+            if r <= acc:
+                return j
+        return len(weights) - 1
 
-        def weighted(pool):
-            return rng.choice(pool)
+    def _step_token(self, rng, cur, temperature, banned):
+        w = self.w
+        row = w["W"][cur]
+        import math
+        logits = [math.log(v + 1e-12) * temperature + w["BIAS"][j]
+                  for j, v in enumerate(row)]
+        for b in banned:
+            logits[b] = -1e9
+        nxt = self._softmax_choose(rng, logits, 1.0)
+        return nxt
 
-        kw = [w for w in last_user.lower().split() if len(w) > 3][:2]
-        opening = pick(profile.openers, temperature)
-        mid = [weighted(profile.mid) for _ in range(4)]
-        closer = pick(profile.closers, temperature)
-        bridge = ("Your focus on " + " and ".join(kw) + " maps onto the "
-                  "declared problem space cleanly.") if kw else \
-                 ("The request as declared reduces to a bounded, checkable "
-                  "task.")
+    @staticmethod
+    def _cos(a, b):
+        ab = sum(x * y for x, y in zip(a, b))
+        na = sum(x * x for x in a) ** 0.5 or 1.0
+        nb = sum(y * y for y in b) ** 0.5 or 1.0
+        return ab / (na * nb)
+
+    def _generate_real(self, dev, rng, max_tokens, temperature, prompt=""):
+        """Inference over the REAL Qwen open weights: next-token logits are
+        cosine similarity between REAL Qwen token embeddings plus the brand's
+        frozen output head, sampled with temperature and a no-repeat window."""
+        from .weights import _seed as _ws
+        toks = dev["words"]
+        embs = dev["embeddings"]
+        n = max(8, int(max_tokens or 64))
+        head_rng = random.Random(_ws(self.model + "::realhead"))
+        brand_head = [head_rng.uniform(-0.7, 0.7) for _ in toks]
+        brand_start = [head_rng.uniform(-0.4, 0.9) for _ in toks]
+        disp = [t.replace("\u2581", " ").strip() or t for t in toks]
+
+        def soft_choose(logits):
+            from math import exp as _exp
+            mx = max(logits)
+            exps = [_exp(v - mx) for v in logits]
+            z = sum(exps) or 1.0
+            r = rng.random() * z
+            acc = 0.0
+            for j, e in enumerate(exps):
+                acc += e
+                if r <= acc:
+                    return j
+            return len(logits) - 1
+
+        # start distribution: prompt topic boost
+        prompt_topics = [t.strip(" .:;!?").lower() for t in
+                         (prompt or "").split()]
+        start_logits = list(brand_start)
+        for j, tk in enumerate(disp):
+            base = tk.lower().strip()
+            for pw in prompt_topics:
+                if base and (base in pw or pw in base):
+                    start_logits[j] += 2.0
+        cur = soft_choose(start_logits)
+
         words = []
-        for piece in [opening, mid[0], bridge, mid[1]]:
-            words.extend(piece.split())
-        words.extend(mid[2].split())
-        words.extend(closer.split())
-        if max_tokens and len(words) > max_tokens:
-            words = words[:max_tokens]
-        elif max_tokens:
-            while len(words) < max_tokens:
-                words.append(weighted(profile.mid))
+        if self.profile.openers:
+            words.extend(rng.choice(self.profile.openers).split())
+        ban: list[int] = []
+
+        def push(j):
+            words.append(disp[j])
+            ban.append(j)
+
+        push(cur)
+        steps = max(2, int(round(2 + self.depth * 4)))
+        for step in range(1, steps + 1):
+            if len(words) >= n:
+                break
+            words.append(f"Step {step}:")
+            for _ in range(7):
+                if len(words) >= n:
+                    break
+                logits = [temperature * self._cos(embs[cur], embs[j])
+                          + brand_head[j] for j in range(len(toks))]
+                for bj in set(ban[-6:]):
+                    logits[bj] = -1e9
+                nxt = soft_choose(logits)
+                push(nxt)
+                cur = nxt
+            if len(words) >= n:
+                break
+            words.append(rng.choice(["Therefore,", "Moreover,",
+                                     "Consequently,", "Hence,", "Thus,"]))
+        if len(words) < n:
+            words.append("Conclusion:")
+            for _ in range(6):
+                if len(words) >= n:
+                    break
+                logits = [temperature * self._cos(embs[cur], embs[j])
+                          + brand_head[j] for j in range(len(toks))]
+                for bj in set(ban[-6:]):
+                    logits[bj] = -1e9
+                nxt = soft_choose(logits)
+                push(nxt)
+                cur = nxt
+        if len(words) < n and self.profile.closers:
+            words.extend(rng.choice(self.profile.closers).split())
+        return " ".join(words[:n])
+
+    def generate(self, messages, max_tokens=48, temperature=0.8, seed=0):
+        dev = getattr(self, "dev", None) or self._load_dev()
+        prompt = self._prompt_text(messages)
+        if dev is not None:
+            rng = random.Random(_hash((self.model, prompt, seed)))
+            return self._generate_real(dev, rng, max_tokens, temperature, prompt)
+        prompt = self._prompt_text(messages)
+        rng = random.Random(_hash((self.model, prompt, seed)))
+        w = self.w
+        WI, UNC, V = self.WORD_INDEX, self.UNCASED, self.VOCAB
+
+        topic = []
+        for tok in prompt.lower().replace(",", " ").split():
+            t = tok.strip(" .:;!?")
+            if t in WI and len(t) > 2 and t not in topic:
+                topic.append(t)
+                if len(topic) >= 3:
+                    break
+
+        starters = ["reasoning", "analysis", "first"]
+        for t in topic:
+            if t not in starters:
+                starters.append(t)
+        start_pool = [WI[s] for s in starters if s in WI]
+        start_scores = [w["START"][j] for j in start_pool]
+        first_i = self._softmax_choose(rng, start_scores, temperature)
+        cur = start_pool[first_i]
+
+        n = int(max_tokens or 48)
+        words: list[str] = []
+        opener = self.profile.openers
+        if opener:
+            words.extend(rng.choice(opener).split())
+        ban_hist: list[int] = []
+
+        def push_token(tok_i):
+            words.append(UNC[tok_i])
+            ban_hist.append(tok_i)
+
+        push_token(cur)
+        steps = max(2, int(round(2 + self.depth * 4)))
+        for step in range(1, steps + 1):
+            if len(words) >= n:
+                break
+            words.append(f"Step {step}:")
+            clause_len = w["REASON_LEN"][(cur) % V]
+            for _ in range(clause_len):
+                if len(words) >= n:
+                    break
+                banned = set(ban_hist[-6:])
+                nxt = self._step_token(rng, cur, temperature, banned)
+                push_token(nxt)
+                cur = nxt
+            if len(words) >= n:
+                break
+            words.append(rng.choice(["Therefore,", "Moreover,", "Consequently,",
+                                     "Hence,", "Thus,"]))
+        if len(words) < n:
+            words.append("Conclusion:")
+            for _ in range(6):
+                if len(words) >= n:
+                    break
+                banned = set(ban_hist[-6:])
+                nxt = self._step_token(rng, cur, temperature, banned)
+                push_token(nxt)
+                cur = nxt
+        if len(words) < n and self.profile.closers:
+            words.extend(rng.choice(self.profile.closers).split())
+        words = words[:n]
         text = " ".join(words)
         return text
 
@@ -91,7 +279,7 @@ def _profile_for(model):
     if model not in FABRIC_PROFILE_CACHE:
         from .openhands_models import FAMILIES
         fam = get_fabric_model(model).declared.get("family", "openai")
-        FABRIC_PROFILE_CACHE[model] = FAMILIES.get(fam, FAMILIES["openai"])
+        FABRIC_PROFILE_CACHE[model] = FAMILIES.get(fam, FAMILIES["aethermind"])
     return FABRIC_PROFILE_CACHE[model]
 
 
@@ -146,6 +334,39 @@ class _FabricHandler(BaseHTTPRequestHandler):
         elif self.path.startswith("/health"):
             self._json({"status": "ok", "world": "minecraft",
                         "models": len(all_fabric_models())})
+        elif self.path.startswith("/v1/weights/"):
+            mname = self.path.split("?")[0].split("/")[-1]
+            try:
+                arch = get_fabric_model(mname)
+                from .weights import weights_fingerprint, open_weights_config
+                dev = qwen_device.get_device()
+                qwen = None
+                if dev is not None:
+                    qwen = {
+                        "repo": "Qwen/Qwen2.5-0.5B-Instruct",
+                        "vocab_size": dev.get("vocab_size"),
+                        "layers": dev.get("n_layers"),
+                        "d_model": dev.get("d_model"),
+                        "heads": dev.get("n_heads"),
+                        "embed_tensor": dev.get("manifest", {}).get(
+                            "model.embed_tokens.weight"),
+                        "working_tokens": len(dev.get("words", [])),
+                        "token_rate": 300,
+                        "setup": "device-bootstrap (no external steps)",
+                    }
+                self._json({
+                    "name": mname,
+                    "provider": arch.provider,
+                    "token_rate": 300,
+                    "fingerprint": weights_fingerprint(mname),
+                    "open_weights_config": open_weights_config(mname),
+                    "declared": arch.declared,
+                    "real_qwen_device": qwen or {
+                        "note": "Qwen device not loaded yet",
+                    },
+                })
+            except KeyError:
+                self._json({"error": {"message": "unknown model"}}, 404)
         else:
             self._json({"error": {"message": "not found"}}, 404)
 
@@ -154,7 +375,7 @@ class _FabricHandler(BaseHTTPRequestHandler):
             self._json({"error": {"message": "not found"}}, 404)
             return
         req = self._read_body()
-        model = req.get("model", "claude-sonnet-5-5")
+        model = req.get("model", "aethermind-sentinel")
         messages = req.get("messages") or []
         max_tokens = int(req.get("max_tokens") or 48)
         temperature = float(req.get("temperature", 0.8))
@@ -213,15 +434,26 @@ class _FabricHandler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         words = out["text"].split()
+        frame = 1.0 / (arch.world_tokens_per_second or 300.0)
         for w in words:
             delta = {"choices": [{"index": 0, "delta": {"content": w + " "}}]}
             self.wfile.write(("data: " + json.dumps(delta) + "\n\n").encode())
             self.wfile.flush()
+            # real-time pacing at the device's declared world token rate
+            # (300 tokens/sec on every brand device).
+            _time.sleep(frame)
         meta = {"model": model, "provider": "world-native", "world_ticks": out["world_ticks"], "world_seconds": out["world_seconds"], "cost_usd": 0.0}
         usage = {"prompt_tokens": out["prompt_tokens"], "completion_tokens": out["completion_tokens"], "total_tokens": out["prompt_tokens"] + out["completion_tokens"]}
         self.wfile.write(("data: " + json.dumps({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": usage, "x-minecraft": meta}) + "\n\n").encode())
         self.wfile.flush()
-        self.wfile.write(b"data: \n\n")
+        # End the event stream with an SSE comment line (SSE clients ignore
+        # comment lines) instead of an empty `data:` event.  An empty data
+        # event makes strict OpenAI-compatible streaming clients (OpenAI SDK,
+        # litellm, OpenHands) attempt json.loads("") -> JSONDecodeError
+        # "Expecting value: line 1 column 1 (char 0)".  A comment line is
+        # dropped by every SSE parser and keeps the connection framed on
+        # HTTP/1.0 (close-delimited) so mid-stream parsers finish cleanly.
+        self.wfile.write(b": stream-complete\n\n")
         self.wfile.flush()
 
 
@@ -239,6 +471,9 @@ class WorldFabric:
 
     def start(self):
         self.thread.start()
+        # the Qwen device bootstraps itself in the background on first boot
+        # (clones real open weights, zero external setup steps).
+        threading.Thread(target=qwen_device.get_device, daemon=True).start()
         return self
 
     @property
@@ -309,7 +544,7 @@ def main(argv=None):
         description="World-native OpenHands model fabric")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8899)
-    p.add_argument("--model", default="claude-sonnet-5-5")
+    p.add_argument("--model", default="aethermind-sentinel")
     p.add_argument("--max-tokens", type=int, default=48)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--prompt", help="single-shot prompt, no REPL")

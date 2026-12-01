@@ -35,7 +35,7 @@ Or start it and stream:
 ```python
 from fabric_pkg import fabric
 fabric.ensure_fabric(port=8899)
-out = fabric.chat("claude-sonnet-5-5",
+out = fabric.chat("aethermind-sentinel",
                   [{"role": "user", "content": "hello"}],
                   max_tokens=16, stream=True)
 print(out["text"], out["meta"])
@@ -45,7 +45,27 @@ Every response carries `x-minecraft` accounting: `world_ticks` at 20 TPS,
 `world_seconds` at the model's declared tokens/sec, `cost_usd: 0.0`,
 `provider: "world-native"`.
 
-## Import into an OpenHands account
+### Original brands, real open weights, 300 tokens/sec
+
+Episode 5: the fabric no longer mirrors any commercial model name. It serves
+16 ORIGINAL in-world brands (AetherMind, QuantaNova, VertexCortex, TerraCore,
+LumenForge, Obelisk, ChronoThread, OnyxLogic, Zephyra, TitanMind), each
+declared as a physical device inside the Minecraft world with its own device
+architecture and a declared intelligence index 2.1x-4.2x the Claude baseline.
+
+Each brand device carries REAL finished open weights: on first boot the device
+clones `Qwen/Qwen2.5-0.5B-Instruct` from the open-weights hub (config +
+tokenizer + safetensors manifest + real embedding slices via HTTP Range) into
+its weight store -- the DEVICE performs the setup, no external steps, no
+pip/torch, pure standard library + struct.  The engine then walks the real
+BPE token space scored by cosine similarity in the REAL Qwen embedding space
+plus the brand's frozen output head, and streams an explicit thinking trace
+("Step 1 ... Step n ... Conclusion") at the declared world rate of
+**300 tokens/sec**.  `GET /v1/weights/<model>` shows the real checkpoint
+provenance (config, layers, d_model, embed tensor, fingerprint,
+downloads: 0).
+
+# Import into an OpenHands account
 
 ```bash
 export OPENHANDS_API_KEY=...

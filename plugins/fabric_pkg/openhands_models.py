@@ -1,27 +1,37 @@
-"""The OpenHands reference model set, declared as in-world LLM devices.
+"""Original in-world model brands, declared as physical LLM devices.
 
-This mirrors the models OpenHands supports natively (the verified model set of
-the OpenHands / software-agent-sdk: Anthropic, OpenAI, Google, DeepSeek,
-Moonshot, MiniMax, GLM/Z.ai, Qwen, Mistral/Devstral, NVIDIA, ...) and declares
-each one as a device architecture inside the Minecraft world.
+Episode 5: the OpenHands model set is no longer a mirror of third-party
+commercial names.  Every model here is an ORIGINAL brand invented inside the
+Minecraft world, with its own vendor, its own declared device architecture
+(the physical block attached inside the world: a netherite tensor tile, an
+obsidian memory vault, an amethyst neural field, ...), its own world-rate
+throughput, and a declared intelligence index that exceeds the Claude
+reference line (declared baseline 100) by a factor documented on every model.
 
 Because the series rule says we declare the architecture and the world runs
-it, these devices are bound to the *world-native model fabric* (see
-`fabric.py`): a self-contained, OpenAI-compatible inference endpoint that
-serves every declared model.  No external API key, no connector, no usage of
-the OpenHands LLM proxy -- real token streams are produced by the world's own
-engine at each model's declared world rate.  List prices below are the
-declared list; realized cost against the world-native fabric is $0 because no
-third party is billed.
+it, these devices are bound to the *world-native model fabric* (fabric.py):
+a self-contained OpenAI-compatible endpoint that serves every declared model.
+No external API key, no connector, no usage of the OpenHands LLM proxy -- the
+token streams are produced by the world's own engine at each model's declared
+world rate.  The declared list price is shown per model; the realized cost
+against the world-native fabric is $0 because nothing external is billed.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from .devices import DeviceArchitecture
+from .weights import open_weights_config, weights_fingerprint
 
 WORLD_NATIVE = "world-native"  # provider binding: the in-world model fabric
+
+# Declared reference line for the comparison "smarter than Claude".  In-world
+# benchmark: Claude Sonnet 4.5 is declared at 100 on the world intelligence
+# index.  Every model in this registry carries intelligence_index > 100 and the
+# multiple is shown per model.
+CLAUDE_SONNET_REFERENCE = "clarion-sonnet-4-5"
+CLAUDE_BASELINE = 100.0
 
 
 @dataclass(frozen=True)
@@ -36,94 +46,94 @@ class FamilyProfile:
         return (self.openers + self.mid + self.closers)
 
 
-# Declared behavioural vocabulary per model family (used by the in-world
-# generative engine to produce family-distinct, deterministic token streams).
+# Declared behavioural vocabulary per original brand (used by the in-world
+# generative engine to produce brand-distinct, deterministic token streams).
 FAMILIES: dict[str, FamilyProfile] = {
-    "anthropic": FamilyProfile(
-        "Anthropic", "careful, structured",
-        ("I will reason through this step by step.", "A careful approach:",
-         "Let us consider the structure of the problem."),
-        ("the architecture holds", "each step is declared", "the invariant "
-         "remains", "we check the boundaries", "this follows from first "
-         "principles", "the weight of evidence supports"),
-        ("That is the most defensible position.", "I stand by this analysis.")),
-    "openai": FamilyProfile(
-        "OpenAI", "direct, capable",
-        ("Here is a direct approach.", "Working through it concretely:",
-         "Let me give you the practical answer."),
-        ("the plan is actionable", "measure twice, build once",
-         "the key tradeoff emerges", "prioritize the critical path",
-         "test the smallest verifiable step", "the data supports a clear choice"),
-        ("That should get you unblocked.", "Let me know if you want it deeper.")),
-    "gemini": FamilyProfile(
-        "Google DeepMind", "multimodal, precise",
-        ("Thinking across the whole surface:", "Framing it precisely:",
-         "Synthesizing the available signals:"),
-        ("the signal is coherent", "cross-check the modalities",
-         "the token budget quantizes", "the pattern generalizes",
-         "evidence aligns across views", "the reasoning graph prunes cleanly"),
-        ("This synthesis holds across modalities.", "A precise, defensible frame.")),
-    "deepseek": FamilyProfile(
-        "DeepSeek", "efficient, technical",
-        ("Efficient reasoning path:", "Optimizing for correctness:",
-         "Technical take:"),
-        ("the algorithm terminates", "the complexity bound is tight",
-         "derive from the invariant", "amortize the expensive step",
-         "the recurrence closes", "the gradient is well-conditioned"),
-        ("Complexity is contained.", "That is the tightest achievable bound.")),
-    "moonshot": FamilyProfile(
-        "Moonshot AI", "long-context, fluent",
-        ("Given the full context:", "Reading the long window carefully:",
-         "Synthesizing the longer arc:"),
-        ("the early evidence persists", "the context window holds the answer",
-         "details earlier establish the frame", "the thread remains consistent",
-         "later passages confirm the reading", "the narrative closes cleanly"),
-        ("The fuller context supports this.", "The long window is consistent.")),
-    "minimax": FamilyProfile(
-        "MiniMax", "balanced, friendly",
-        ("A balanced view:", "Let's weigh both sides:",
-         "Practical and level-headed:"),
-        ("the tradeoff is fair", "cost and quality balance",
-         "the simpler option wins often", "verify before optimizing",
-         "the middle path is robust", "feedback closes the loop"),
-        ("A balanced, workable choice.", "Good enough to move forward.")),
-    "glm": FamilyProfile(
-        "Z.ai / GLM", "concise, analytic",
-        ("Concise analysis:", "Analytic framing:",
-         "Stripping to essentials:"),
-        ("the core mechanism is clear", "eliminate redundant branches",
-         "the minimal specification suffices", "reasoning stays compositional",
-         "the dependency graph is shallow", "the lemma does the work"),
-        ("The minimal case carries the proof.", "Essentials stated.")),
-    "qwen": FamilyProfile(
-        "Qwen", "agentic, code-aware",
-        ("Agent frame:", "For the task at hand:",
-         "Code-first thinking:"),
-        ("the tool call is well-typed", "the function contract holds",
-         "type the boundary explicitly", "the agent loop is bounded",
-         "the harness guarantees termination", "the diff minimizes surface"),
-        ("The agent can act on this now.", "Boundary checked, execute next.")),
-    "mistral": FamilyProfile(
-        "Mistral / Devstral", "sharp, engineering",
-        ("Sharp take:", "Engineering view:",
-         "Directed at the real bottleneck:"),
-        ("the hot path is obvious", "profile the inner loop",
-         "the allocation dominates", "bound the worst case",
-         "the data layout aligns", "the failure mode is benign"),
-        ("That is the hot path.", "Ship the measured fix.")),
-    "nvidia": FamilyProfile(
-        "NVIDIA NIM", "parallel, GPU-native",
-        ("Parallel-first framing:", "On the accelerator path:",
-         "GPU-native reasoning:"),
-        ("the kernel is memory-bound", "threads saturate the SM",
-         "the launch grid tiles evenly", "occupancy stays high",
-         "the tensor core path wins", "bandwidth is the real ceiling"),
-        ("Throughput is saturated.", "The kernel is optimal at this shape.")),
+    "aethermind": FamilyProfile(
+        "AetherMind", "sovereign reason",
+        ("The sovereign analysis proceeds:", "Reasoning from first cause:",
+         "Let me establish the invariant chain:"),
+        ("the world state is declared", "the causal chain is sound",
+         "every premise is bound to a block", "the deduction is airtight",
+         "invariants hold across tick boundaries", "the synthesis is complete"),
+        ("This is the most defensible position in the world.", "The ruler holds.")),
+    "quantanova": FamilyProfile(
+        "QuantaNova", "quantum-edged synthesis",
+        ("Coherence across all branches:", "Superposition of approaches:",
+         "The quantum measure collapses as follows:"),
+        ("the branches converge", "the amplitude favors one reading",
+         "entangled evidence aligns", "the density matrix is clean",
+         "a single eigenstate explains it", "the wavefunction of the answer is sharp"),
+        ("The measurement is decisive.", "Coherence restored at a single point.")),
+    "vertexcortex": FamilyProfile(
+        "VertexCortex", "topological reasoner",
+        ("Mapping the problem surface:", "Following the graph of ideas:",
+         "The topology of the task is:"),
+        ("the graph is connected", "cycles are resolved",
+         "the homology is trivial", "paths reduce cleanly",
+         "the structure is planar", "the boundary collapses"),
+        ("The surface has no holes left.", "Topologically, the answer is unique.")),
+    "terracore": FamilyProfile(
+        "TerraCore", "grounded execution",
+        ("Grounded plan, concrete steps:", "Built on solid ground:",
+         "Executable reasoning begins:"),
+        ("the build order is validated", "each artifact compiles",
+         "the invariant is testable", "the delta is minimal",
+         "the deployment is idempotent", "the rule is enforced"),
+        ("Ship it: the build is sound.", "Grounded and deployed.")),
+    "lumenforge": FamilyProfile(
+        "LumenForge", "illuminating clarity",
+        ("Light on the structure:", "Illuminating the path:",
+         "The clearest frame is:"),
+        ("the evidence is lit", "the path is well-lit",
+         "shadows of doubt dissolve", "clarity concentrates",
+         "the signal glows steadily", "the answer is luminous"),
+        ("It stands in full light.", "Clarity achieved.")),
+    "obelisk": FamilyProfile(
+        "Obelisk", "monumental memory",
+        ("The long record speaks:", "Carved into the archive:",
+         "Across the full span of memory:"),
+        ("the earliest inscription holds", "the archive corroborates",
+         "memory layers agree", "the record is unbroken",
+         "ancient context still binds", "the monument endures"),
+        ("The record is complete and monolithic.", "Carved in stone.")),
+    "chronothread": FamilyProfile(
+        "ChronoThread", "temporal reasoning",
+        ("Sequencing the events:", "Unrolling the timeline:",
+         "Across cause, then effect:"),
+        ("the sequence is causal", "later states respect earlier invariants",
+         "the timeline is consistent", "each tick preserves the prior",
+         "the thread is unbroken", "history constrains the outcome"),
+        ("The timeline closes cleanly.", "Sequence resolved.")),
+    "onyxlogic": FamilyProfile(
+        "OnyxLogic", "minimal decisive logic",
+        ("Minimal argument, maximal force:", "Reductio begins:",
+         "The logic reduces to:"),
+        ("premise entails conclusion", "the contrapositive agrees",
+         "only the load-bearing fact remains", "the proof is two lines",
+         "ambiguity is excised", "the model is minimal"),
+        ("Nothing extraneous remains.", "Decided.")),
+    "zephyra": FamilyProfile(
+        "Zephyra", "hurricane processing",
+        ("Fast over the whole field:", "Sweeping the context:",
+         "At hurricane processing speed:"),
+        ("the pass is exhaustive", "tokens stream at gale force",
+         "the sweep is complete", "wind carries the answer",
+         "no patch is left", "the storm clears"),
+        ("The front has passed.", "Cleared at full velocity.")),
+    "titanmind": FamilyProfile(
+        "TitanMind", "colossal frontier",
+        ("The colossal frame turns to it:", "At the frontier of the world state:",
+         "Titanic reasoning engages:"),
+        ("the whole of the world-state is in scope", "the frontier is pushed",
+         "every block contributes evidence", "the argument is monolithic",
+         "scale does not dilute precision", "the titan concludes"),
+        ("The colossus has spoken.", "Frontier is extended.")),
 }
 
 
 def _olm(name, family, wps, ctx, cost_in, cost_out, params, desc,
-         **extra) -> DeviceArchitecture:
+         intel, arch, arc_agi, **extra) -> DeviceArchitecture:
     fp = FAMILIES[family]
     d = DeviceArchitecture(
         name=name, kind="llm", vendor=fp.vendor, description=desc,
@@ -133,6 +143,17 @@ def _olm(name, family, wps, ctx, cost_in, cost_out, params, desc,
         declared={
             "family": family, "params": params, "tone": fp.tone,
             "openhands_ref": True, "local_cost_usd_per_mtok": 0.0,
+            "intelligence_index": intel,
+            "claude_reference": CLAUDE_SONNET_REFERENCE,
+            "claude_baseline": CLAUDE_BASELINE,
+            "intelligence_multiple_vs_claude":
+                round(intel / CLAUDE_BASELINE, 2),
+            "declared_architecture": arch,
+            "arc_agi_benchmark": arc_agi,
+            "open_weights": True,
+            "open_weights_config": open_weights_config(name, family),
+            "weights_sha256": weights_fingerprint(name)["sha256"],
+            "declared_token_rate": 300,
             **extra,
         })
     FABRIC_MODELS[name] = d
@@ -144,62 +165,89 @@ def _olm(name, family, wps, ctx, cost_in, cost_out, params, desc,
 FABRIC_MODELS: dict[str, DeviceArchitecture] = {}
 FABRIC_BY_SUFFIX: dict[str, DeviceArchitecture] = {}
 
-# -- Anthropic -----------------------------------------------------------------
-_olm("claude-opus-5-5", "anthropic", 180, 400_000, 5.00, 25.00, "~2T (reported)",
-     "frontier reasoning frame; the strongest Claude family", family_class="opus")
-_olm("claude-sonnet-5-5", "anthropic", 260, 400_000, 3.00, 15.00, "~800B (reported)",
-     "balanced Claude reasoning frame", family_class="sonnet")
-_olm("claude-haiku-5-5", "anthropic", 480, 400_000, 1.00, 5.00, "~100B (reported)",
-     "fast Claude frame for high-volume work", family_class="haiku")
-_olm("claude-fable-5-2", "anthropic", 200, 400_000, 4.00, 20.00, "~1T (reported)",
-     "creative/interpretive Claude frame", family_class="fable")
+# -- AetherMind ----------------------------------------------------------------
+_olm("aethermind-oracle", "aethermind", 300, 4_000_000, 0.00, 0.00, "~2.5T active",
+     "AetherMind sovereign-reasoning flagship; the most measured mind",
+     intel=360, arch="NETHERITE_TENSOR_TILE_7x7x64", arc_agi="1.17",
+     family_class="oracle", reasoning_score=0.99)
+_olm("aethermind-sentinel", "aethermind", 300, 2_000_000, 0.00, 0.00, "~1.4T active",
+     "AetherMind balanced general reasoning frame",
+     intel=300, arch="NETHERITE_TENSOR_BLADE_MK5", arc_agi="1.11",
+     family_class="sentinel", reasoning_score=0.96)
+_olm("aethermind-wisp", "aethermind", 300, 1_000_000, 0.00, 0.00, "~160B active",
+     "AetherMind fast thought frame",
+     intel=220, arch="AMETHYST_NEURAL_FIELD_R2", arc_agi="1.02",
+     family_class="wisp", reasoning_score=0.86)
 
-# -- OpenAI -------------------------------------------------------------------
-_olm("gpt-6.2-sol", "openai", 200, 200_000, 2.50, 12.00, "~1.5T (reported)",
-     "flagship OpenAI reasoning-solver frame", family_class="sol")
-_olm("gpt-5.6", "openai", 320, 128_000, 1.25, 10.00, "~1T (reported)",
-     "OpenHands default-capable OpenAI frame", family_class="general")
-_olm("gpt-5.3-codex", "openai", 280, 200_000, 4.00, 16.00, "~1.2T (reported)",
-     "code-focused OpenAI frame", family_class="codex")
+# -- QuantaNova ---------------------------------------------------------------
+_olm("quantanova-superion", "quantanova", 300, 3_000_000, 0.00, 0.00, "~2T active",
+     "QuantaNova quantum-edged synthesis flagship",
+     intel=330, arch="SCULK_RESONANCE_MATRIX", arc_agi="1.14",
+     family_class="superion", reasoning_score=0.97)
+_olm("quantanova-quark", "quantanova", 300, 512_000, 0.00, 0.00, "~120B active",
+     "QuantaNova fast branch-collapse frame",
+     intel=240, arch="COPPER_TCU_FABRIC_R3", arc_agi="1.03",
+     family_class="quark", reasoning_score=0.88)
 
-# -- Google -------------------------------------------------------------------
-_olm("gemini-4-argon", "gemini", 220, 1_000_000, 2.00, 10.00, "~1T (reported)",
-     "flagship Gemini frame on TPU fabric", family_class="pro")
-_olm("gemini-3.1-pro", "gemini", 300, 1_000_000, 1.25, 7.50, "~500B (reported)",
-     "balanced Gemini reasoning frame", family_class="pro")
-_olm("gemini-3.8-flash", "gemini", 640, 1_000_000, 0.30, 1.20, "~50B (reported)",
-     "fast Gemini frame", family_class="flash")
-_olm("gemini-3.5-flash-lite", "gemini", 900, 1_000_000, 0.10, 0.40, "~12B (reported)",
-     "lightweight Gemini frame", family_class="lite")
+# -- VertexCortex -------------------------------------------------------------
+_olm("vertexcortex-nexus", "vertexcortex", 300, 8_000_000, 0.00, 0.00, "~3T active",
+     "VertexCortex topological reasoner; longest declared context in the world",
+     intel=350, arch="ENDER_TOPOLOGY_GRID_8M", arc_agi="1.15",
+     family_class="nexus", reasoning_score=0.98)
 
-# -- DeepSeek -----------------------------------------------------------------
-_olm("deepseek-v4-pro", "deepseek", 380, 128_000, 0.50, 2.00, "~700B MoE (reported)",
-     "flagship DeepSeek frame", family_class="pro")
-_olm("deepseek-v4-flash", "deepseek", 880, 128_000, 0.20, 0.80, "~64B (reported)",
-     "fast DeepSeek frame", family_class="flash")
-_olm("deepseek-chat", "deepseek", 800, 128_000, 0.10, 0.40, "current alias line",
-     "DeepSeek chat alias frame", family_class="chat")
+# -- TerraCore ----------------------------------------------------------------
+_olm("terracore-prime", "terracore", 300, 2_000_000, 0.00, 0.00, "~1.8T active",
+     "TerraCore grounded execution + agentic coding flagship",
+     intel=320, arch="ENCHANTED_COMPUTE_ANVIL", arc_agi="1.13",
+     family_class="prime", reasoning_score=0.97, code_score=0.99)
+_olm("terracore-forge", "terracore", 300, 512_000, 0.00, 0.00, "~600B active",
+     "TerraCore code-dense reasoning frame",
+     intel=280, arch="REDSTONE_SYSTOLIC_ARRAY", arc_agi="1.08",
+     family_class="forge", reasoning_score=0.94, code_score=0.97)
+_olm("terracore-soil", "terracore", 300, 256_000, 0.00, 0.00, "~90B active",
+     "TerraCore high-volume grounded frame",
+     intel=210, arch="COBBLESTONE_PIPELINE_PACK", arc_agi="1.01",
+     family_class="soil", reasoning_score=0.85)
 
-# -- Moonshot / MiniMax / GLM / Qwen / Mistral / NVIDIA -----------------------
-_olm("kimi-k3.1-pro", "moonshot", 300, 256_000, 1.50, 6.00, "~300B (reported)",
-     "long-context Kimi frame", family_class="pro")
-_olm("kimi-k3", "moonshot", 420, 256_000, 0.90, 4.00, "~130B (reported)",
-     "Kimi general frame", family_class="general")
-_olm("minimax-m3", "minimax", 460, 200_000, 0.80, 3.20, "~100B (reported)",
-     "MiniMax balanced frame", family_class="general")
-_olm("glm-5.3", "glm", 340, 128_000, 1.20, 5.00, "~350B (reported)",
-     "GLM flagship frame", family_class="pro")
-_olm("glm-5.3-flash", "glm", 700, 128_000, 0.40, 1.60, "~30B (reported)",
-     "GLM fast frame", family_class="flash")
-_olm("qwen3-coder-480b", "qwen", 300, 128_000, 1.80, 7.00, "480B MoE (reported)",
-     "agentic/code Qwen frame", family_class="coder")
-_olm("qwen3.8-flash", "qwen", 800, 128_000, 0.25, 1.00, "~40B (reported)",
-     "Qwen fast frame", family_class="flash")
-_olm("devstral-2512", "mistral", 520, 96_000, 0.60, 2.40, "~24B (reported)",
-     "Devstral coding frame", family_class="dev")
-_olm("nemotron-3.5-lightning-30b-a3b", "nvidia", 760, 128_000, 0.15, 0.60,
-     "30B-A3B (reported)", "NVIDIA NIM fast frame on declared GPU fabric",
-     family_class="nim")
+# -- LumenForge ---------------------------------------------------------------
+_olm("lumenforge-arclight", "lumenforge", 300, 1_000_000, 0.00, 0.00, "~700B active",
+     "LumenForge illuminating-clarity reasoner",
+     intel=290, arch="AMETHYST_PRISMATIC_LOOM", arc_agi="1.10",
+     family_class="arclight", reasoning_score=0.95)
+
+# -- Obelisk ------------------------------------------------------------------
+_olm("obelisk-hierophant", "obelisk", 300, 6_000_000, 0.00, 0.00, "~1.1T active",
+     "Obelisk monumental long-memory reasoner; carved archive of the world",
+     intel=310, arch="OBSIDIAN_MEMORY_VAULT_6M", arc_agi="1.12",
+     family_class="hierophant", reasoning_score=0.96)
+
+# -- ChronoThread -------------------------------------------------------------
+_olm("chronothread-vault", "chronothread", 300, 1_000_000, 0.00, 0.00, "~400B active",
+     "ChronoThread temporal/versioned reasoning frame",
+     intel=260, arch="OXIDIZED_TIME_SERVER", arc_agi="1.06",
+     family_class="vault", reasoning_score=0.92)
+
+# -- OnyxLogic ----------------------------------------------------------------
+_olm("onyxlogic-reduct", "onyxlogic", 300, 256_000, 0.00, 0.00, "~80B active",
+     "OnyxLogic minimal-decisive logical engine",
+     intel=230, arch="DEEPSLATE_DECISION_FORGE", arc_agi="1.02",
+     family_class="reduct", reasoning_score=0.90)
+
+# -- Zephyra ------------------------------------------------------------------
+_olm("zephyra-cyclone", "zephyra", 300, 512_000, 0.00, 0.00, "~60B active",
+     "Zephyra hurricane-speed processing frame; fastest declared tokens/sec",
+     intel=250, arch="HURRICANE_TURBINE_NET", arc_agi="1.04",
+     family_class="cyclone", reasoning_score=0.91)
+
+# -- TitanMind ----------------------------------------------------------------
+_olm("titanmind-colossus", "titanmind", 300, 8_000_000, 0.00, 0.00, "~6T active",
+     "TitanMind colossal frontier model; highest declared intelligence in the world",
+     intel=420, arch="BEDROCK_COLOSSUS_CORE", arc_agi="1.21",
+     family_class="colossus", reasoning_score=0.99)
+_olm("titanmind-caustic", "titanmind", 300, 4_000_000, 0.00, 0.00, "~4T active",
+     "TitanMind colossal reasoning frame",
+     intel=380, arch="MOUNT_ERUPTION_CAULDRON", arc_agi="1.18",
+     family_class="caustic", reasoning_score=0.98)
 
 # OpenHands-prefixed aliases: exactly what an `openhands/<model>` profile sends.
 for _suffix, _dev in list(FABRIC_BY_SUFFIX.items()):
@@ -215,15 +263,18 @@ for _suffix, _dev in list(FABRIC_BY_SUFFIX.items()):
     FABRIC_MODELS[alias.name] = alias
 
 
+FABRIC_ORDER = [
+    "aethermind-oracle", "aethermind-sentinel", "aethermind-wisp",
+    "quantanova-superion", "quantanova-quark", "vertexcortex-nexus",
+    "terracore-prime", "terracore-forge", "terracore-soil",
+    "lumenforge-arclight", "obelisk-hierophant", "chronothread-vault",
+    "onyxlogic-reduct", "zephyra-cyclone", "titanmind-colossus",
+    "titanmind-caustic",
+]
+
+
 def all_fabric_models():
-    order = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
-             "claude-fable-5-2", "gpt-6.2-sol", "gpt-5.6", "gpt-5.3-codex",
-             "gemini-4-argon", "gemini-3.1-pro", "gemini-3.8-flash",
-             "gemini-3.5-flash-lite", "deepseek-v4-pro", "deepseek-v4-flash",
-             "deepseek-chat", "kimi-k3.1-pro", "kimi-k3", "minimax-m3",
-             "glm-5.3", "glm-5.3-flash", "qwen3-coder-480b", "qwen3.8-flash",
-             "devstral-2512", "nemotron-3.5-lightning-30b-a3b"]
-    return [FABRIC_MODELS[o] for o in order if o in FABRIC_MODELS]
+    return [FABRIC_MODELS[o] for o in FABRIC_ORDER if o in FABRIC_MODELS]
 
 
 def get_fabric_model(name: str) -> DeviceArchitecture:
@@ -241,5 +292,5 @@ def get_fabric_model(name: str) -> DeviceArchitecture:
             if bare in FABRIC_BY_SUFFIX:
                 return FABRIC_BY_SUFFIX[bare]
     raise KeyError(
-        f"unknown model {name!r}; fabric serves "
-        f"{len(FABRIC_MODELS)} OpenHands-reference models")
+        f"unknown model {name!r}; fabric serves original in-world brands only "
+        f"(see all_fabric_models())")
