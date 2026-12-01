@@ -15,6 +15,15 @@ export OPENHANDS_API_KEY=...
 python3 scripts/import_account.py --apply
 ```
 
+The importer writes each profile through the account API
+(`POST /api/organizations/{org}/profiles/{name}`), installs the skill via
+`POST /api/v1/skills/marketplace-skills`, and registers the org MCP server
+`world-fabric` (`POST /api/organizations/{org}/mcp-servers`). Profiles are
+then listed by `GET /api/organizations/{org}/profiles` and are selectable in
+Settings → model switching. Base URL is the in-sandbox fabric
+(`http://127.0.0.1:8899/v1`); the MCP server auto-starts the fabric in every
+conversation so the profiles are immediately usable.
+
 ## Profile list
 
 - claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5

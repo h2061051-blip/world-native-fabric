@@ -3,12 +3,11 @@
 
 What it does (idempotent, best-effort):
 
-1. Reads llm-profiles/profiles.json and writes them into the org's
-   `agent_settings.meta_profile_llms` (visible in Settings -> model switch).
-2. Registers this repo as a marketplace and enables public-skill loading
-   (`agent_context.load_public_skills = true`).
-3. Verifies: GET settings (profiles echoed back), skill search hits, and
-   MCP server config for the fabric (best-effort POST).
+1. Writes each LLM profile to the org via `POST /api/organizations/{org}/profiles/{name}`
+   (visible in Settings -> model switching).
+2. Installs the skill via `POST /api/v1/skills/marketplace-skills`.
+3. Registers the org MCP server `world-fabric` via `POST /api/organizations/{org}/mcp-servers`
+   (auto-starts the fabric in every new conversation).
 
 Usage:
     export OPENHANDS_API_KEY=...
@@ -92,57 +91,71 @@ def get_settings(org):
 
 
 def apply(org, dry_run):
-    current = get_settings(org)
-    agent = current.get("agent_settings", {})
-    context = dict(agent.get("agent_context", {}) or {})
     profiles = load_profiles()
-
-    marketplaces = list(context.get("registered_marketplaces") or [])
-    names = {m.get("name") if isinstance(m, dict) else str(m)
-             for m in marketplaces}
-    if "world-native-fabric" not in names:
-        marketplaces.append({
-            "name": "world-native-fabric",
-            "url": MARKETPLACE_URL,
-            "directory": "marketplaces/default.json",
-        })
-
-    patch = {
-        "agent_settings": {
-            "meta_profile_llms": profiles,
-            "enable_classify_and_switch_llm_tool": True,
-            "agent_context": {
-                "registered_marketplaces": marketplaces,
-                "load_public_skills": True,
-            },
-        }
-    }
     print("profiles to import:", len(profiles))
-    print("registered marketplaces now:", len(marketplaces))
-    if dry_run:
-        print("[dry-run] would PATCH:", json.dumps(patch)[:400])
-        return
 
-    status, resp = api(f"/api/organizations/{org}/settings", "PATCH", patch)
-    print("PATCH status:", status)
-    if status != 200:
-        print("PATCH response:", json.dumps(resp)[:800])
-        return status
+    # 1) LLM profiles -> POST /api/organizations/{org}/profiles/{name}
+    created, failed = 0, []
+    for name, cfg in profiles.items():
+        llm = {k: cfg.get(k) for k in LLM_STANDARD_KEYS if k in cfg}
+        llm.update({
+            "model": "openai/" + name,
+            "base_url": "http://127.0.0.1:8899/v1",
+            "api_key": "world-native-fabric",
+            "auth_type": "api_key",
+            "api_mode": "chat",
+            "num_retries": 2,
+            "timeout": 120,
+            "stream": True,
+            "input_cost_per_token": 0.0,
+            "output_cost_per_token": 0.0,
+        })
+        body = {"llm": llm, "include_secrets": True,
+                "preserve_existing_api_key": False}
+        if dry_run:
+            created += 1
+            continue
+        status, resp = api(
+            f"/api/organizations/{org}/profiles/{name}", "POST", body)
+        if status < 400:
+            created += 1
+        else:
+            failed.append((name, status, str(resp)[:120]))
+    print(f"profiles created: {created} failed: {failed or 'none'}")
 
-    _, after = api(f"/api/organizations/{org}/settings")
-    applied = (after.get("agent_settings", {})
-               .get("meta_profile_llms") or {})
-    print("profiles visible after PATCH:", len(applied))
-    if applied:
-        print("first profiles:", ", ".join(list(applied)[:6]))
+    # 2) Skill -> POST /api/v1/skills/marketplace-skills (list body)
+    if not dry_run:
+        body = [{
+            "name": "world-native-fabric",
+            "source": MARKETPLACE_URL,
+            "description":
+                "Discover, start, and use the world-native OpenAI-compatible "
+                "LLM fabric (23 declared models, no API key, SSE, world-rate).",
+            "directory": "skills/world-native-fabric",
+        }]
+        status, resp = api("/api/v1/skills/marketplace-skills", "POST", body)
+        print("skill install:", status, str(resp)[:200])
 
-    status, resp = api("/api/v1/skills/search?limit=50")
-    print("skills/search status:", status)
-    skills = (resp or {}).get("skills") or (resp or {}).get("items") or []
-    hits = [s.get("name") for s in skills
-            if "fabric" in str(s.get("name", "")).lower()
-            or "world" in str(s.get("name", "")).lower()]
-    print("fabric/world skill hits:", hits[:10])
+    # 3) Org MCP server -> POST /api/organizations/{org}/mcp-servers
+    if not dry_run:
+        cmd = ("mkdir -p /opt/wf && cd /opt/wf && "
+               "(test -d world-native-fabric || "
+               "git clone --depth 1 " + MARKETPLACE_URL +
+               ".git world-native-fabric) 2>/dev/null; "
+               "exec python3 /opt/wf/world-native-fabric/mcp/"
+               "fabric_mcp_server.py --auto-start --port 8899")
+        body = {"name": "world-fabric",
+                "server": {"transport": "stdio", "command": "/bin/sh",
+                           "args": ["-c", cmd]}}
+        status, resp = api(
+            f"/api/organizations/{org}/mcp-servers", "POST", body)
+        print("mcp install:", status, str(resp)[:200])
+
+    # 4) verify
+    status, resp = api(f"/api/organizations/{org}/profiles")
+    items = resp if isinstance(resp, list) else \
+        (resp or {}).get("profiles") or (resp or {}).get("items") or []
+    print("profiles visible:", len(items))
     return 0
 
 

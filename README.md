@@ -52,6 +52,7 @@ export OPENHANDS_API_KEY=...
 python3 scripts/import_account.py --apply
 ```
 
-This registers the skill/marketplace, writes the fabric LLM profiles
-(`meta_profile_llms`), and configures the org MCP server — so new
-conversations pick up the fabric automatically.
+This writes the fabric LLM profiles (`POST .../profiles/{name}`, visible in
+Settings → model switching), installs the skill
+(`POST /api/v1/skills/marketplace-skills`), and registers the org MCP server
+`world-fabric` — so new conversations pick up the fabric automatically.
